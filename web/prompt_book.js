@@ -2,9 +2,11 @@ import { app } from "../../scripts/app.js";
 import { api } from "../../scripts/api.js";
 
 /* ============================================================
-   ComfyUI-PromptBook  前端图鉴面板
-   pick  模式：选一条提示词写回 text
-   filter模式：选一组标签，生成条件字符串写回 filters
+   ComfyUI-PromptBook  前端
+
+   随机节点：筛选标签直接内嵌在节点面板（第一页），点一下就算选中，
+             不选 = 全库随机组合。无需打开弹窗。
+   图鉴节点：全屏面板挑选单条提示词。
    ============================================================ */
 
 const CSS = `
@@ -52,6 +54,32 @@ const CSS = `
 .pb-ft .st{color:#8b9099;font-size:12px}
 .pb-ft .sp{margin-left:auto;display:flex;gap:8px}
 .pb-empty{color:#767c86;text-align:center;padding:40px 0}
+
+/* ---- 节点内嵌筛选面板 ---- */
+.pb-inline{height:100%;box-sizing:border-box;overflow-y:auto;background:#14161a;
+  border:1px solid #2f333b;border-radius:6px;padding:6px 8px;
+  font:11.5px/1.5 "Segoe UI","Microsoft YaHei",sans-serif;color:#cfcbc4;
+  scrollbar-width:thin}
+.pb-inline::-webkit-scrollbar{width:8px}
+.pb-inline::-webkit-scrollbar-thumb{background:#3a3f48;border-radius:4px}
+.pbx-hd{display:flex;align-items:center;gap:6px;margin-bottom:6px;color:#8b9099;font-size:11px;
+  position:sticky;top:-6px;background:#14161a;padding:2px 0 4px;z-index:2}
+.pbx-hd .pbx-n{color:#e0865a;font-weight:600}
+.pbx-hd .pbx-sp{margin-left:auto}
+.pbx-row{display:flex;gap:5px;align-items:flex-start;margin-bottom:3px}
+.pbx-dim{flex:0 0 46px;color:#767c86;font-size:11px;padding-top:2px;white-space:nowrap}
+.pbx-vals{flex:1;display:flex;flex-wrap:wrap;gap:3px}
+.pbx-chip{padding:1px 7px;border-radius:9px;background:#23262c;border:1px solid #343841;
+  color:#b9b4ac;cursor:pointer;font-size:11px;user-select:none;white-space:nowrap;line-height:1.5}
+.pbx-chip:hover{border-color:#5b626d;color:#e6e4df}
+.pbx-chip.on{background:#3a2418;border-color:#b4552d;color:#f2b48c}
+.pbx-mini{padding:2px 8px;border-radius:6px;border:1px solid #3a3f48;background:#23262c;
+  color:#d8d5cf;cursor:pointer;font-size:11px;line-height:1.5;white-space:nowrap}
+.pbx-mini:hover{background:#2c3038;border-color:#4b515c}
+.pbx-mini.pri{background:#b4552d;border-color:#c46236;color:#fff}
+.pbx-cur{margin-top:5px;padding:4px 6px;border-radius:5px;background:#1b1d22;color:#8b9099;
+  font-size:10.5px;word-break:break-all;line-height:1.45}
+.pbx-cur b{color:#c9c4bc;font-weight:500}
 `;
 
 let styled = false;
@@ -77,13 +105,177 @@ async function getJSON(url) {
   return r.json();
 }
 
-/* ---------------- 面板 ---------------- */
+/* 维度表全局缓存，多个节点共用 */
+let _statsPromise = null;
+function statsP() {
+  if (!_statsPromise) {
+    _statsPromise = getJSON("/promptbook/stats").catch((e) => {
+      _statsPromise = null;
+      throw e;
+    });
+  }
+  return _statsPromise;
+}
+
+/* 条件串 <-> {dim:[vals]} */
+function parseFilters(s) {
+  const o = {};
+  if (!s) return o;
+  String(s).replace(/；/g, ";").replace(/\n/g, ";").split(";").forEach((seg) => {
+    seg = seg.trim();
+    if (!seg) return;
+    const p = seg.indexOf(":");
+    if (p < 0) return;
+    const k = seg.slice(0, p).trim();
+    const vals = seg.slice(p + 1).split(/[|｜]/).map((x) => x.trim()).filter(Boolean);
+    if (!k || !vals.length) return;
+    (o[k] = o[k] || []).push(...vals);
+  });
+  return o;
+}
+
+function stringifyFilters(o) {
+  return Object.keys(o)
+    .filter((k) => o[k] && o[k].length)
+    .map((k) => `${k}:${o[k].join("|")}`)
+    .join("; ");
+}
+
+/* ---------------- 节点内嵌筛选面板 ---------------- */
+async function mountInlineFilters(node) {
+  ensureStyle();
+
+  const wF = node.widgets?.find((x) => x.name === "filters");
+  const wE = node.widgets?.find((x) => x.name === "exclude");
+  if (!wF) return;
+
+  // 原始条件串输入框折叠掉，由芯片接管；值仍保存/序列化
+  wF.computeSize = () => [0, -4];
+
+  const box = document.createElement("div");
+  box.className = "pb-inline";
+  box.innerHTML = `
+    <div class="pbx-hd">
+      <span>筛选条件</span>
+      <span class="pbx-n">全库随机</span>
+      <span class="pbx-sp"></span>
+      <button class="pbx-mini" data-act="clear">清空</button>
+      <button class="pbx-mini pri" data-act="panel">全屏</button>
+    </div>
+    <div class="pbx-dims"><div class="pbx-row"><div class="pbx-vals" style="color:#767c86">加载中…</div></div></div>
+    <div class="pbx-cur"></div>`;
+
+  const hdN = box.querySelector(".pbx-n");
+  const dimsEl = box.querySelector(".pbx-dims");
+  const curEl = box.querySelector(".pbx-cur");
+
+  let tags = parseFilters(wF.value);
+  let stats = null;
+
+  const drawDims = () => {
+    if (!stats) return;
+    dimsEl.innerHTML = "";
+    stats.dims.forEach((d) => {
+      const row = document.createElement("div");
+      row.className = "pbx-row";
+      const lb = document.createElement("div");
+      lb.className = "pbx-dim";
+      lb.textContent = d.name;
+      const vals = document.createElement("div");
+      vals.className = "pbx-vals";
+      d.values.forEach((v) => {
+        const c = document.createElement("span");
+        c.className = "pbx-chip" + ((tags[d.name] || []).includes(v) ? " on" : "");
+        c.textContent = v;
+        c.onclick = () => {
+          const arr = tags[d.name] || (tags[d.name] = []);
+          const k = arr.indexOf(v);
+          if (k >= 0) arr.splice(k, 1); else arr.push(v);
+          if (!arr.length) delete tags[d.name];
+          c.classList.toggle("on");
+          sync();
+        };
+        vals.appendChild(c);
+      });
+      row.appendChild(lb);
+      row.appendChild(vals);
+      dimsEl.appendChild(row);
+    });
+  };
+
+  let countTimer = null;
+  const refreshCount = () => {
+    clearTimeout(countTimer);
+    countTimer = setTimeout(async () => {
+      try {
+        const res = await post("/promptbook/search", {
+          tags, exclude: wE?.value || "", offset: 0, limit: 1,
+        });
+        hdN.textContent = `命中 ${res.total}`;
+        hdN.style.color = res.total ? "#e0865a" : "#d05c5c";
+      } catch (e) {
+        hdN.textContent = "查询失败";
+      }
+    }, 260);
+  };
+
+  const sync = () => {
+    const s = stringifyFilters(tags);
+    wF.value = s;
+    try { wF.callback?.(s); } catch (e) { /* ignore */ }
+    node.setDirtyCanvas?.(true, true);
+    const keys = Object.keys(tags).filter((k) => tags[k]?.length);
+    curEl.innerHTML = keys.length
+      ? `<b>已选</b> ${keys.map((k) => `${k}:${tags[k].join("|")}`).join("　")}`
+      : `<b>未选条件</b> → 每次执行按 seed 从全库随机组合一条`;
+    refreshCount();
+  };
+
+  box.querySelector('[data-act="clear"]').onclick = () => { tags = {}; drawDims(); sync(); };
+  box.querySelector('[data-act="panel"]').onclick = () => {
+    openPanel({ mode: "filter", node, onApply: (s) => { tags = parseFilters(s); drawDims(); sync(); } });
+  };
+
+  // 让 DOM widget 布局在节点内
+  let widget = null;
+  if (typeof node.addDOMWidget === "function") {
+    widget = node.addDOMWidget("pb_filters_panel", "pb_inline", box, {
+      serialize: false,
+      hideOnZoom: false,
+      getValue: () => wF.value,
+      setValue: (v) => { wF.value = v ?? ""; tags = parseFilters(wF.value); drawDims(); sync(); },
+    });
+    const H = 236;
+    box.style.height = H + "px";
+    widget.computeSize = (width) => [width, H];
+  } else {
+    // 老版本前端：退回到按钮
+    const btn = node.addWidget("button", "📖 打开图鉴", null, () => {
+      openPanel({ mode: "filter", node, onApply: (s) => { wF.value = s; wF.callback?.(s); } });
+    });
+    btn.serialize = false;
+  }
+
+  try {
+    stats = await statsP();
+    drawDims();
+    sync();
+  } catch (e) {
+    dimsEl.innerHTML = `<div class="pbx-row"><div class="pbx-vals" style="color:#d05c5c">标签加载失败：${e}</div></div>`;
+  }
+
+  const minH = 460;
+  if (node.size[1] < minH) node.setSize([Math.max(node.size[0], 320), minH]);
+  return widget;
+}
+
+/* ---------------- 全屏面板（图鉴 / 预览） ---------------- */
 function openPanel({ mode = "pick", node = null, onApply = null }) {
   ensureStyle();
 
   const state = {
     q: "",
-    tags: {},          // dim -> Set
+    tags: {},
     offset: 0,
     items: [],
     total: 0,
@@ -98,7 +290,7 @@ function openPanel({ mode = "pick", node = null, onApply = null }) {
       <div class="pb-hd">
         <b>📖 提示词图鉴</b>
         <span class="pb-n" id="pb-num">…</span>
-        <span style="color:#767c86;font-size:12px">${mode === "pick" ? "点击条目预览，双击直接应用" : "选择标签组合成筛选条件"}</span>
+        <span style="color:#767c86;font-size:12px">${mode === "pick" ? "点击条目预览，双击直接应用" : "点选标签组合条件，应用后写回节点"}</span>
         <span class="pb-x" id="pb-close">×</span>
       </div>
       <div class="pb-bar">
@@ -134,12 +326,10 @@ function openPanel({ mode = "pick", node = null, onApply = null }) {
   document.addEventListener("keydown", onKey);
   mask.addEventListener("click", (e) => { if (e.target === mask) close(); });
 
-  /* --- 标签侧栏 --- */
   function renderChips() {
     if (!state.stats) return;
     sideEl.innerHTML = "";
     state.stats.dims.forEach((d) => {
-      if (mode === "filter" && d.name === "分级") { /* 分级也放开 */ }
       const box = document.createElement("div");
       box.className = "pb-dim";
       box.innerHTML = `<h4>${d.name}</h4>`;
@@ -160,7 +350,10 @@ function openPanel({ mode = "pick", node = null, onApply = null }) {
     });
   }
 
-  /* --- 列表 --- */
+  function esc(s) {
+    return s.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));
+  }
+
   function rowEl(it) {
     const el = document.createElement("div");
     el.className = "pb-row" + (state.current === it.i ? " on" : "");
@@ -170,10 +363,6 @@ function openPanel({ mode = "pick", node = null, onApply = null }) {
     el.onclick = () => select(it.i, el);
     el.ondblclick = () => { select(it.i, el); apply(); };
     return el;
-  }
-
-  function esc(s) {
-    return s.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));
   }
 
   async function select(i, el) {
@@ -223,7 +412,6 @@ function openPanel({ mode = "pick", node = null, onApply = null }) {
     renderList(true, res);
   }
 
-  /* --- 应用 --- */
   async function apply() {
     if (mode === "pick") {
       if (state.current == null) return;
@@ -238,7 +426,6 @@ function openPanel({ mode = "pick", node = null, onApply = null }) {
     close();
   }
 
-  /* --- 事件 --- */
   let deb;
   $("pb-q").oninput = () => { clearTimeout(deb); deb = setTimeout(() => doSearch(true), 220); };
   $("pb-q").onkeydown = (e) => { if (e.key === "Enter") doSearch(true); };
@@ -256,10 +443,9 @@ function openPanel({ mode = "pick", node = null, onApply = null }) {
     state.current = it.i;
   };
 
-  /* --- 启动 --- */
   (async () => {
     try {
-      state.stats = await getJSON("/promptbook/stats");
+      state.stats = await statsP();
       $("pb-num").textContent = state.stats.total;
       renderChips();
       doSearch(true);
@@ -268,7 +454,6 @@ function openPanel({ mode = "pick", node = null, onApply = null }) {
     }
   })();
 
-  // 点击节点外时可滚动锁定
   listEl.focus?.();
 }
 
@@ -305,19 +490,9 @@ app.registerExtension({
       const onCreated = nodeType.prototype.onNodeCreated;
       nodeType.prototype.onNodeCreated = function () {
         const r = onCreated?.apply(this, arguments);
-        const btn = this.addWidget("button", "🎯 选择筛选条件", null, () => {
-          const w = this.widgets.find((x) => x.name === "filters");
-          openPanel({
-            mode: "filter", node: this,
-            onApply: (s) => {
-              if (!w) return;
-              w.value = s;
-              w.callback?.(s);
-              this.setDirtyCanvas(true, true);
-            },
-          });
-        });
-        btn.serialize = false;
+        const node = this;
+        // 延迟一点等控件都建好，再挂内嵌面板
+        setTimeout(() => { mountInlineFilters(node); }, 0);
         return r;
       };
     }
