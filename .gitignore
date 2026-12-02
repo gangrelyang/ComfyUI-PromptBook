@@ -10,7 +10,3 @@ node_modules/
 
 # 未压缩的中间产物（压缩包才是分发数据）
 data/*.json
-
-# 批量导入的整包语料（体积大 + 版权归属第三方，只留本地，不进仓库）
-data/extra/*.json
-data/extra/*.json.gz
