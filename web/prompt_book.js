@@ -56,7 +56,7 @@ const CSS = `
 .pb-empty{color:#767c86;text-align:center;padding:40px 0}
 
 /* ---- 节点内嵌筛选面板 ---- */
-.pb-inline{height:100%;box-sizing:border-box;overflow-y:auto;background:#14161a;
+.pb-inline{height:100%;min-height:120px;box-sizing:border-box;overflow-y:auto;background:#14161a;
   border:1px solid #2f333b;border-radius:6px;padding:6px 8px;
   font:11.5px/1.5 "Segoe UI","Microsoft YaHei",sans-serif;color:#cfcbc4;
   scrollbar-width:thin}
@@ -151,8 +151,9 @@ async function mountInlineFilters(node) {
   const wE = node.widgets?.find((x) => x.name === "exclude");
   if (!wF) return;
 
-  // 原始条件串输入框折叠掉，由芯片接管；值仍保存/序列化
+  // 原始条件串输入框彻底隐藏（值仍在，序列化不受影响），由芯片接管
   wF.computeSize = () => [0, -4];
+  wF.draw = () => {};
 
   const box = document.createElement("div");
   box.className = "pb-inline";
@@ -262,18 +263,31 @@ async function mountInlineFilters(node) {
     openPanel({ mode: "filter", node, onApply: (s) => { tags = parseFilters(s); drawDims(); sync(); } });
   };
 
-  // 让 DOM widget 布局在节点内
+  // 让 DOM widget 布局在节点内，高度跟着节点走
   let widget = null;
   if (typeof node.addDOMWidget === "function") {
+    box.style.width = "100%";
+    box.style.height = "100%";
     widget = node.addDOMWidget("pb_filters_panel", "pb_inline", box, {
       serialize: false,
       hideOnZoom: false,
       getValue: () => wF.value,
       setValue: (v) => { wF.value = v ?? ""; tags = parseFilters(wF.value); drawDims(); sync(); },
     });
-    const H = 236;
-    box.style.height = H + "px";
-    widget.computeSize = (width) => [width, H];
+    // top = 面板上方控件占用的高度（由布局回填的 last_y 得到），高度取剩余空间
+    widget.computeSize = (width) => {
+      const nodeH = node.size?.[1] || 520;
+      const top = widget.last_y > 20 ? widget.last_y : 200;
+      return [width, Math.max(120, nodeH - top - 12)];
+    };
+    // 拖动节点边框时立即重排，避免尺寸滞后
+    const prevResize = node.onResize;
+    node.onResize = function (...a) {
+      const r = prevResize?.apply(this, a);
+      this.setDirtyCanvas?.(true, true);
+      return r;
+    };
+    node.setDirtyCanvas?.(true, true);
   } else {
     // 老版本前端：退回到按钮
     const btn = node.addWidget("button", "📖 打开图鉴", null, () => {
@@ -290,8 +304,8 @@ async function mountInlineFilters(node) {
     dimsEl.innerHTML = `<div class="pbx-row"><div class="pbx-vals" style="color:#d05c5c">标签加载失败：${e}</div></div>`;
   }
 
-  const minH = 460;
-  if (node.size[1] < minH) node.setSize([Math.max(node.size[0], 320), minH]);
+  const minH = 560;
+  if (node.size[1] < minH) node.setSize([Math.max(node.size[0], 340), minH]);
   return widget;
 }
 
