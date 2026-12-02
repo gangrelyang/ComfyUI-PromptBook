@@ -108,7 +108,7 @@ class PromptBookMix:
     由 tools/build_fragments.py 生成 data/fragments.json.gz。
     """
 
-    DIMS = ("服装", "发型", "妆容", "表情", "姿态", "光线", "鞋履")
+    DIMS = ("场景", "服装", "发型", "妆容", "表情", "姿态", "光线", "鞋履")
 
     @classmethod
     def INPUT_TYPES(cls):
@@ -124,7 +124,7 @@ class PromptBookMix:
         }
         for d in cls.DIMS:
             n = len(pools.get(d, []))
-            default = "随机" if n and d in ("服装", "姿态", "光线") else "关闭"
+            default = "随机" if n and d in ("场景", "服装", "姿态", "光线") else "关闭"
             req[d] = (["随机", "关闭"], {"default": default,
                                           "tooltip": f"{d}片段池共 {n} 条"})
         return {"required": req}

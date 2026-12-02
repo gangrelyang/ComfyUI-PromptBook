@@ -14,8 +14,9 @@ import os
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
-# 维度 -> 片段文件（支持通配，相对 wildcards 目录）
+# 维度 -> 片段文件（支持通配，相对 wildcards 目录；** 表示递归子目录）
 MAP = {
+    "场景": ["场地/**/*.txt"],
     "服装": ["连衣裙.txt", "上半身服装.txt", "长裤.txt", "极美服装（多种风格）.txt"],
     "发型": ["发型.txt", "发色.txt"],
     "鞋履": ["鞋类.txt"],
@@ -36,6 +37,15 @@ def read_frags(path):
             ln = ln.strip().lstrip("\ufeff")
             if not ln or ln.startswith("#"):
                 continue
+            # Easy-Use 的场地词库带 --> ... <-- 包裹，去掉
+            if ln.startswith("-->"):
+                ln = ln[3:].strip()
+            if ln.endswith("<--"):
+                ln = ln[:-3].strip()
+            ln = ln.strip(" ,，")
+            # 跳过带 __占位符__ / {a|b} 动态语法的行，拼进提示词会残缺
+            if "__" in ln or "{|" in ln or "{{" in ln:
+                continue
             if not (MIN_LEN <= len(ln) <= MAX_LEN):
                 continue
             out.append(ln)
@@ -55,7 +65,7 @@ def main():
         seen = set()
         frags = []
         for pat in patterns:
-            for path in sorted(glob.glob(os.path.join(a.dir, pat))):
+            for path in sorted(glob.glob(os.path.join(a.dir, pat), recursive=True)):
                 got = 0
                 for fr in read_frags(path):
                     k = fr.lower()
