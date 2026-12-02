@@ -73,6 +73,8 @@ const CSS = `
   color:#b9b4ac;cursor:pointer;font-size:11px;user-select:none;white-space:nowrap;line-height:1.5}
 .pbx-chip:hover{border-color:#5b626d;color:#e6e4df}
 .pbx-chip.on{background:#3a2418;border-color:#b4552d;color:#f2b48c}
+.pbx-chip.locked{opacity:.32;border-style:dashed;cursor:not-allowed;text-decoration:line-through}
+.pbx-chip.locked:hover{border-color:#343841;color:#b9b4ac}
 .pbx-mini{padding:2px 8px;border-radius:6px;border:1px solid #3a3f48;background:#23262c;
   color:#d8d5cf;cursor:pointer;font-size:11px;line-height:1.5;white-space:nowrap}
 .pbx-mini:hover{background:#2c3038;border-color:#4b515c}
@@ -174,6 +176,7 @@ async function mountInlineFilters(node) {
 
   const drawDims = () => {
     if (!stats) return;
+    const excluded = parseFilters(wE?.value || "");   // exclude 里已排除的取值
     dimsEl.innerHTML = "";
     stats.dims.forEach((d) => {
       const row = document.createElement("div");
@@ -184,17 +187,29 @@ async function mountInlineFilters(node) {
       const vals = document.createElement("div");
       vals.className = "pbx-vals";
       d.values.forEach((v) => {
+        const locked = (excluded[d.name] || []).includes(v);
         const c = document.createElement("span");
-        c.className = "pbx-chip" + ((tags[d.name] || []).includes(v) ? " on" : "");
+        c.className = "pbx-chip" + ((tags[d.name] || []).includes(v) ? " on" : "") + (locked ? " locked" : "");
         c.textContent = v;
-        c.onclick = () => {
-          const arr = tags[d.name] || (tags[d.name] = []);
-          const k = arr.indexOf(v);
-          if (k >= 0) arr.splice(k, 1); else arr.push(v);
-          if (!arr.length) delete tags[d.name];
-          c.classList.toggle("on");
-          sync();
-        };
+        if (locked) {
+          c.title = `已被 exclude 排除（${d.name}:${v}），清空 exclude 后才可选`;
+          c.onclick = () => {
+            c.animate?.(
+              [{ transform: "translateX(0)" }, { transform: "translateX(-2px)" },
+               { transform: "translateX(2px)" }, { transform: "translateX(0)" }],
+              { duration: 180 }
+            );
+          };
+        } else {
+          c.onclick = () => {
+            const arr = tags[d.name] || (tags[d.name] = []);
+            const k = arr.indexOf(v);
+            if (k >= 0) arr.splice(k, 1); else arr.push(v);
+            if (!arr.length) delete tags[d.name];
+            c.classList.toggle("on");
+            sync();
+          };
+        }
         vals.appendChild(c);
       });
       row.appendChild(lb);
@@ -230,6 +245,17 @@ async function mountInlineFilters(node) {
       : `<b>未选条件</b> → 每次执行按 seed 从全库随机组合一条`;
     refreshCount();
   };
+
+  // exclude 变化时重新渲染锁定态
+  if (wE) {
+    const oldCb = wE.callback;
+    wE.callback = function (...a) {
+      const r = oldCb?.apply(this, a);
+      drawDims();
+      refreshCount();
+      return r;
+    };
+  }
 
   box.querySelector('[data-act="clear"]').onclick = () => { tags = {}; drawDims(); sync(); };
   box.querySelector('[data-act="panel"]').onclick = () => {
