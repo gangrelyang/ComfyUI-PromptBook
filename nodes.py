@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """节点定义"""
 import json
+import random
 
 from .data_layer import STORE
 
@@ -100,14 +101,67 @@ class PromptBookSearch:
         return (it["t"], _tags_str(it), idx)
 
 
+class PromptBookMix:
+    """组合模式：按维度从片段池里各抽一条，拼成一条提示词。
+
+    片段池来自 wildcards 的短语库（灯光/发型/鞋类/服装/姿势/表情/妆容），
+    由 tools/build_fragments.py 生成 data/fragments.json.gz。
+    """
+
+    DIMS = ("服装", "发型", "妆容", "表情", "姿态", "光线", "鞋履")
+
+    @classmethod
+    def INPUT_TYPES(cls):
+        from .data_layer import load_fragments
+        pools = load_fragments()
+        req = {
+            "seed": ("INT", {"default": 0, "min": 0, "max": 0xffffffffffffffff,
+                             "control_after_generate": True}),
+            "prefix": ("STRING", {"default": "photo of a young asian woman",
+                                  "multiline": False,
+                                  "tooltip": "拼在最前面的主体描述，留空则只输出各维度片段"}),
+            "separator": (["逗号", "空格", "换行"], {"default": "逗号"}),
+        }
+        for d in cls.DIMS:
+            n = len(pools.get(d, []))
+            default = "随机" if n and d in ("服装", "姿态", "光线") else "关闭"
+            req[d] = (["随机", "关闭"], {"default": default,
+                                          "tooltip": f"{d}片段池共 {n} 条"})
+        return {"required": req}
+
+    RETURN_TYPES = ("STRING", "STRING")
+    RETURN_NAMES = ("prompt", "parts")
+    FUNCTION = "run"
+    CATEGORY = "提示词图鉴"
+
+    def run(self, seed, prefix="", separator="逗号", **dims):
+        from .data_layer import load_fragments
+        pools = load_fragments()
+        rnd = random.Random(seed)
+        parts = []
+        for d in self.DIMS:
+            if dims.get(d, "关闭") != "随机":
+                continue
+            pool = pools.get(d) or []
+            if not pool:
+                continue
+            parts.append(rnd.choice(pool))
+        head = (prefix or "").strip().rstrip(",，")
+        seq = ([head] if head else []) + parts
+        sep = {"逗号": ", ", "空格": " ", "换行": "\n"}[separator]
+        return (sep.join(seq), " | ".join(parts))
+
+
 NODE_CLASS_MAPPINGS = {
     "PromptBook": PromptBook,
     "PromptBookRandom": PromptBookRandom,
     "PromptBookSearch": PromptBookSearch,
+    "PromptBookMix": PromptBookMix,
 }
 
 NODE_DISPLAY_NAME_MAPPINGS = {
     "PromptBook": "📖 提示词图鉴",
     "PromptBookRandom": "🎲 提示词图鉴·随机",
     "PromptBookSearch": "🔍 提示词图鉴·检索",
+    "PromptBookMix": "🧩 提示词图鉴·组合",
 }

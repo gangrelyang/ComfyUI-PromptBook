@@ -12,6 +12,27 @@ _DATA_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "p
 _EXTRA_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "extra.json")
 # 批量导入的整包词库（如 wildcards 导出的 gzip），目录下的 *.json / *.json.gz 全部合并
 _BULK_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "extra")
+# 维度片段池（由 tools/build_fragments.py 从 wildcards 生成），供组合节点拼装
+_FRAG_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "fragments.json.gz")
+
+_FRAGMENTS = {"loaded": False, "data": {}}
+
+
+def load_fragments():
+    """{"服装": ["..."], ...}；文件缺失时返回空字典"""
+    if _FRAGMENTS["loaded"]:
+        return _FRAGMENTS["data"]
+    data = {}
+    try:
+        with gzip.open(_FRAG_FILE, "rt", encoding="utf-8") as f:
+            raw = json.load(f)
+        if isinstance(raw, dict):
+            data = {k: [str(x) for x in v] for k, v in raw.items() if v}
+    except Exception:
+        data = {}
+    _FRAGMENTS["data"] = data
+    _FRAGMENTS["loaded"] = True
+    return data
 
 
 class PromptStore:

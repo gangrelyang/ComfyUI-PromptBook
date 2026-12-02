@@ -74,6 +74,21 @@ git clone https://github.com/gangrelyang/ComfyUI-PromptBook.git
 
 同样条件下按 `offset` 取第 N 条。适合「我要固定的这一条，但想换底模 / 换 LoRA 跑对比」。
 
+### 🧩 提示词图鉴·组合（按维度拼装）
+
+不抽整段，而是**每个维度各抽一条短语再拼起来**——片段池来自 wildcards 那批短语库，等于把 `灯光.txt / 发型.txt / 鞋类.txt / 服装.txt / 姿势.txt / 表情.txt / 妆容.txt` 直接并进了维度体系。
+
+| 输入 | 说明 |
+|---|---|
+| `seed` | 随机种子，同 seed 拼出的结果完全一致 |
+| `prefix` | 开头主体描述，默认 `photo of a young asian woman`，留空则只输出片段 |
+| `separator` | 逗号 / 空格 / 换行 |
+| `服装` `发型` `妆容` `表情` `姿态` `光线` `鞋履` | 每维选「随机」或「关闭」，默认开 服装 / 姿态 / 光线 |
+
+输出 `prompt` 是拼好的整句，`parts` 是本次用到的片段清单（方便回溯）。实测片段池：服装 866、姿态 2727、发型 457、表情 225、鞋履 147、光线 144、妆容 40，合计 4606 条。
+
+> 片段池由 `tools/build_fragments.py` 生成，想换词库改脚本顶部 `MAP` 再跑一次。
+
 ---
 
 ## 筛选条件语法
@@ -122,6 +137,16 @@ python tools/import_wildcards.py --dir "..." --pattern "安全级*"
 这份语料已随仓库分发（`data/extra/wildcards.json.gz`，作者已同意合并）。如果你想换成自己那套 wildcards，跑上面的命令覆盖即可；不想让它在仓库里就把 `data/extra/` 加回 `.gitignore`。
 
 > 关键词表在 `tools/import_wildcards.py` 顶部的 `TAG_RULES`，中英混排，想加自己的题材直接往里补词就行。
+
+### 同时把短语库拼成维度片段
+
+整段词库解决「抽一条完整提示词」，短语库解决「按维度自由拼」——两个可以并用：
+
+```bash
+python tools/build_fragments.py --dir "F:/ai/ComfyUI/custom_nodes/ComfyUI-Easy-Use/wildcards"
+```
+
+它会按 `MAP` 把 `服装 / 发型 / 鞋履 / 姿态 / 光线 / 表情 / 妆容` 七个维度的 txt 收成片段池，写进 `data/fragments.json.gz`（4606 条片段，108 KB），供 🧩 组合节点使用。
 
 ---
 
