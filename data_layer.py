@@ -7,6 +7,8 @@ import random
 import threading
 
 _DATA_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "prompts.json.gz")
+# 用户自行扩充的词条，与主库合并；重新导入主库不会覆盖它
+_EXTRA_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "extra.json")
 
 
 class PromptStore:
@@ -31,6 +33,7 @@ class PromptStore:
                 )
             with gzip.open(self.path, "rt", encoding="utf-8") as f:
                 self.items = json.load(f)
+            self.items.extend(self._load_extra())
             self.lc = [it["t"].lower() for it in self.items]
             idx = {}
             for i, it in enumerate(self.items):
@@ -40,6 +43,33 @@ class PromptStore:
                         d.setdefault(v, []).append(i)
             self.index = idx
             self._loaded = True
+
+    def _load_extra(self):
+        """读取 data/extra.json（用户扩充词条），格式 [{"t": "...", "g": {"场景": ["咖啡馆"]}}]"""
+        if not os.path.exists(_EXTRA_FILE):
+            return []
+        try:
+            with open(_EXTRA_FILE, "r", encoding="utf-8") as f:
+                raw = json.load(f)
+        except Exception:
+            return []
+        out = []
+        for it in raw if isinstance(raw, list) else []:
+            if not isinstance(it, dict):
+                continue
+            t = str(it.get("t") or "").strip()
+            g = it.get("g") or {}
+            if not t or not isinstance(g, dict):
+                continue
+            gg = {}
+            for k, vs in g.items():
+                vals = vs if isinstance(vs, list) else [vs]
+                vals = [str(v).strip() for v in vals if str(v).strip()]
+                if vals:
+                    gg[str(k)] = vals
+            if gg:
+                out.append({"t": t, "g": gg})
+        return out
 
     @property
     def total(self):
