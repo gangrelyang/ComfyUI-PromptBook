@@ -1,0 +1,161 @@
+# -*- coding: utf-8 -*-
+"""数据层：加载、索引、检索、随机抽样。纯标准库，无第三方依赖。"""
+import gzip
+import json
+import os
+import random
+import threading
+
+_DATA_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "prompts.json.gz")
+
+
+class PromptStore:
+    def __init__(self, path=_DATA_FILE):
+        self.path = path
+        self.items = []
+        self.lc = []
+        self.index = {}          # dim -> {value -> [idx]}
+        self._lock = threading.Lock()
+        self._loaded = False
+
+    # ---------- 加载 ----------
+    def load(self):
+        if self._loaded:
+            return
+        with self._lock:
+            if self._loaded:
+                return
+            if not os.path.exists(self.path):
+                raise FileNotFoundError(
+                    f"数据集缺失: {self.path}\n请运行 python tools/import_html.py --src <你的html>"
+                )
+            with gzip.open(self.path, "rt", encoding="utf-8") as f:
+                self.items = json.load(f)
+            self.lc = [it["t"].lower() for it in self.items]
+            idx = {}
+            for i, it in enumerate(self.items):
+                for dim, vals in it["g"].items():
+                    d = idx.setdefault(dim, {})
+                    for v in vals:
+                        d.setdefault(v, []).append(i)
+            self.index = idx
+            self._loaded = True
+
+    @property
+    def total(self):
+        self.load()
+        return len(self.items)
+
+    # ---------- 元信息 ----------
+    def stats(self):
+        self.load()
+        dims = {k: sorted(v.keys()) for k, v in self.index.items()}
+        order = ["分级", "主体", "场景", "服装", "姿态", "构图", "光线",
+                 "发型", "腿部", "鞋履", "敏感点"]
+        ordered = [(k, dims[k]) for k in order if k in dims]
+        ordered += [(k, dims[k]) for k in dims if k not in order]
+        return {
+            "total": len(self.items),
+            "dims": [{"name": k, "values": v} for k, v in ordered],
+        }
+
+    # ---------- 检索 ----------
+    def _filter_set(self, tags):
+        """tags: {dim: [values]}  同维度取并集，跨维度取交集"""
+        self.load()
+        if not tags:
+            return None
+        result = None
+        for dim, vals in tags.items():
+            if not vals:
+                continue
+            d = self.index.get(dim, {})
+            s = set()
+            for v in vals:
+                s.update(d.get(v, ()))
+            result = s if result is None else (result & s)
+            if not result:
+                return set()
+        return result
+
+    def search(self, q="", tags=None, exclude=None, offset=0, limit=40):
+        self.load()
+        base = self._filter_set(tags or {})
+        ex = self._filter_set(exclude or {})
+        tokens = [t for t in q.lower().split() if t]
+
+        if base is None:
+            pool = range(len(self.items))
+        else:
+            pool = sorted(base)
+
+        hits = []
+        for i in pool:
+            if ex and i in ex:
+                continue
+            if tokens:
+                lc = self.lc[i]
+                if not all(tok in lc for tok in tokens):
+                    continue
+            hits.append(i)
+
+        n = len(hits)
+        page = hits[offset:offset + limit]
+        return {
+            "total": n,
+            "offset": offset,
+            "items": [self._brief(i) for i in page],
+        }
+
+    def _brief(self, i):
+        t = self.items[i]["t"]
+        return {
+            "i": i,
+            "p": t[:180] + ("…" if len(t) > 180 else ""),
+            "n": len(t),
+            "g": self.items[i]["g"],
+        }
+
+    def get(self, i):
+        self.load()
+        if not (0 <= i < len(self.items)):
+            return None
+        it = self.items[i]
+        return {"i": i, "t": it["t"], "g": it["g"]}
+
+    # ---------- 随机 ----------
+    def random_pick(self, seed=None, tags=None, exclude=None, count=1):
+        self.load()
+        base = self._filter_set(tags or {})
+        ex = self._filter_set(exclude or {})
+        pool = list(range(len(self.items))) if base is None else sorted(base)
+        if ex:
+            pool = [i for i in pool if i not in ex]
+        if not pool:
+            return []
+        rnd = random.Random(seed if seed is not None else random.randrange(1 << 30))
+        count = max(1, min(count, len(pool)))
+        return [i for i in rnd.sample(pool, count)]
+
+    # ---------- 筛选条件字符串 ----------
+    @staticmethod
+    def parse_filter(s):
+        """'分级:安全S|擦边G; 场景:窗边' -> {'分级':['安全S','擦边G'],'场景':['窗边']}"""
+        out = {}
+        if not s:
+            return out
+        for seg in s.replace("；", ";").replace("\n", ";").split(";"):
+            seg = seg.strip()
+            if not seg:
+                continue
+            sep = ":" if ":" in seg else ("=" if "=" in seg else None)
+            if sep is None:
+                continue
+            k, v = seg.split(sep, 1)
+            vals = [x.strip() for x in v.replace("｜", "|").split("|") if x.strip()]
+            if k.strip() and vals:
+                out.setdefault(k.strip(), []).extend(vals)
+        return out
+
+
+STORE = PromptStore()

@@ -1,0 +1,12 @@
+__pycache__/
+*.py[cod]
+*.pyo
+*.log
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+node_modules/
+
+# 未压缩的中间产物（压缩包才是分发数据）
+data/*.json
