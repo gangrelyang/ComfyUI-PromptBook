@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """数据层：加载、索引、检索、随机抽样。纯标准库，无第三方依赖。"""
 import gzip
+import glob
 import json
 import os
 import random
@@ -9,6 +10,8 @@ import threading
 _DATA_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "prompts.json.gz")
 # 用户自行扩充的词条，与主库合并；重新导入主库不会覆盖它
 _EXTRA_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "extra.json")
+# 批量导入的整包词库（如 wildcards 导出的 gzip），目录下的 *.json / *.json.gz 全部合并
+_BULK_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "extra")
 
 
 class PromptStore:
@@ -34,6 +37,7 @@ class PromptStore:
             with gzip.open(self.path, "rt", encoding="utf-8") as f:
                 self.items = json.load(f)
             self.items.extend(self._load_extra())
+            self.items.extend(self._load_bulk())
             self.lc = [it["t"].lower() for it in self.items]
             idx = {}
             for i, it in enumerate(self.items):
@@ -44,15 +48,9 @@ class PromptStore:
             self.index = idx
             self._loaded = True
 
-    def _load_extra(self):
-        """读取 data/extra.json（用户扩充词条），格式 [{"t": "...", "g": {"场景": ["咖啡馆"]}}]"""
-        if not os.path.exists(_EXTRA_FILE):
-            return []
-        try:
-            with open(_EXTRA_FILE, "r", encoding="utf-8") as f:
-                raw = json.load(f)
-        except Exception:
-            return []
+    @staticmethod
+    def _clean_items(raw):
+        """把 [{"t":..,"g":{..}}] 规范化，丢掉残缺项"""
         out = []
         for it in raw if isinstance(raw, list) else []:
             if not isinstance(it, dict):
@@ -69,6 +67,36 @@ class PromptStore:
                     gg[str(k)] = vals
             if gg:
                 out.append({"t": t, "g": gg})
+        return out
+
+    def _load_extra(self):
+        """读取 data/extra.json（用户扩充词条），格式 [{"t": "...", "g": {"场景": ["咖啡馆"]}}]"""
+        if not os.path.exists(_EXTRA_FILE):
+            return []
+        try:
+            with open(_EXTRA_FILE, "r", encoding="utf-8") as f:
+                raw = json.load(f)
+        except Exception:
+            return []
+        return self._clean_items(raw)
+
+    def _load_bulk(self):
+        """读取 data/extra/ 下的整包词库（*.json / *.json.gz），用于批量导入的 wildcards"""
+        if not os.path.isdir(_BULK_DIR):
+            return []
+        out = []
+        for path in sorted(glob.glob(os.path.join(_BULK_DIR, "*.json"))
+                           + glob.glob(os.path.join(_BULK_DIR, "*.json.gz"))):
+            try:
+                if path.endswith(".gz"):
+                    with gzip.open(path, "rt", encoding="utf-8") as f:
+                        raw = json.load(f)
+                else:
+                    with open(path, "r", encoding="utf-8") as f:
+                        raw = json.load(f)
+            except Exception:
+                continue
+            out.extend(self._clean_items(raw))
         return out
 
     @property

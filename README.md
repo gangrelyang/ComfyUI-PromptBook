@@ -88,6 +88,29 @@ git clone https://github.com/gangrelyang/ComfyUI-PromptBook.git
 
 ---
 
+## 导入 Easy-Use wildcards 词库
+
+Easy-Use 的 `custom_nodes/ComfyUI-Easy-Use/wildcards/` 里那批 txt 可以直接灌进图鉴：
+
+```bash
+# 先看一眼会入库多少条（不写文件）
+python tools/import_wildcards.py --dir "F:/ai/ComfyUI/custom_nodes/ComfyUI-Easy-Use/wildcards" --pattern "安全级*" --dry-run
+
+# 确认后正式写入 data/extra/wildcards.json.gz
+python tools/import_wildcards.py --dir "..." --pattern "安全级*"
+```
+
+几个要点：
+
+- `--pattern` 走文件名通配，`"安全级*"` 只吃安全级那批，`"*.txt"` 就全吃（含 NSFW，谨慎）
+- 逐行读、按正文归一化后**跨文件去重**，注释行 `#` 跳过，短于 `--min-len`（默认 40）的行丢弃
+- 每条自动打 `分级:安全S` + `来源:<文件名>` 两个标签，面板里会多出「来源」这一维，可以按批次筛选
+- 结果存 `data/extra/wildcards.json.gz`，启动时和主库合并。**实测：7 个安全级文件 → 35,622 条去重后词条，gzip 21 MB，加载 0.8 秒，关键词检索 50 ms**
+
+这些整包语料**不进 git 仓库**（`.gitignore` 已排除 `data/extra/`）——体积大，而且版权属于原词库作者，请各自用自己的 wildcards 生成。想保留就本地放着，重装插件时重新跑一次导入即可。
+
+---
+
 ## 扩充词条（`data/extra.json`）
 
 主库之外的词条写在 **`data/extra.json`**，加载时自动合并，**重新导入主库也不会把它冲掉**。
