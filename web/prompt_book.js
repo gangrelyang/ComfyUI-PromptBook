@@ -280,10 +280,10 @@ async function mountInlineFilters(node) {
       const top = widget.last_y > 20 ? widget.last_y : 200;
       return [width, Math.max(120, nodeH - top - 12)];
     };
-    // 关键：断开"面板高度 ← 节点高度 ← 面板高度"的死循环。
-    // 节点最小高度用固定值，不再把自适应面板算进去，否则只能放大不能缩小。
+    // 关键：断开"面板尺寸 ← 节点尺寸 ← 面板尺寸"的死循环。
+    // 最小宽高用固定值（不能返回当前 size，否则宽高各自被锁死，只能放大不能缩小）
     node.computeSize = function () {
-      return [this.size?.[0] || 340, 380];
+      return [280, 380];
     };
     // 拖动节点边框时立即重排，避免尺寸滞后
     const prevResize = node.onResize;
